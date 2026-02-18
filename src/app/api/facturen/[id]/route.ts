@@ -6,6 +6,10 @@ import { factuurSelect, normalizeFactuurRow, uiFactuurStatusValues } from '@/app
 
 const UpdateSchema = z.object({
   status: z.enum(uiFactuurStatusValues as [string, ...string[]]).optional(),
+  bedrag: z.coerce.number().finite().min(0).optional(),
+  datum: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  vervalDatum: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  notities: z.string().max(5000).optional(),
   betaaldOp: z.string().optional().nullable(),
   betaalMethode: z.string().optional().nullable(),
   paidAt: z.string().optional().nullable(),
@@ -35,6 +39,16 @@ export async function PATCH(_: Request, { params }: { params: Promise<{ id: stri
 
     const updates: Record<string, any> = {}
     if (validated.status) updates.status = validated.status
+    if (validated.bedrag !== undefined) {
+      const baseAmount = validated.bedrag
+      const vatAmount = Number((baseAmount * 0.21).toFixed(2))
+      updates.bedrag = baseAmount
+      updates.btw_bedrag = vatAmount
+      updates.totaal_bedrag = Number((baseAmount + vatAmount).toFixed(2))
+    }
+    if (validated.datum) updates.datum = validated.datum
+    if (validated.vervalDatum) updates.verval_datum = validated.vervalDatum
+    if (validated.notities !== undefined) updates.notities = validated.notities
     const paidAt = validated.betaaldOp ?? validated.paidAt
     const payMethod = validated.betaalMethode ?? validated.paymentMethod
     if (paidAt !== undefined) updates.betaald_op = paidAt

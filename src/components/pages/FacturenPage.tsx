@@ -127,6 +127,14 @@ interface Factuur {
   createdAt: string
 }
 
+interface EditFactuurForm {
+  bedrag: string
+  status: FactuurStatus
+  datum: string
+  vervalDatum: string
+  notities: string
+}
+
 // Sample data
 const sampleFacturen: Factuur[] = [
   {
@@ -401,6 +409,9 @@ export default function FacturenPage({ autoOpenCreate }: { autoOpenCreate?: bool
   const [editModalOpen, setEditModalOpen] = useState(false)
   const [isProcessing, setIsProcessing] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
+  const [isSavingEdit, setIsSavingEdit] = useState(false)
+  const [isExportingId, setIsExportingId] = useState<string | null>(null)
+  const [editForm, setEditForm] = useState<EditFactuurForm | null>(null)
 
   // Auto-open create modal when prop is true
   useEffect(() => {
@@ -699,6 +710,9 @@ export default function FacturenPage({ autoOpenCreate }: { autoOpenCreate?: bool
   }, [])
 
   const handleExportPDF = useCallback(async (factuur: Factuur) => {
+    if (isExportingId === factuur.id) return
+
+    setIsExportingId(factuur.id)
     try {
       toast({
         title: 'PDF genereren',
@@ -745,13 +759,80 @@ export default function FacturenPage({ autoOpenCreate }: { autoOpenCreate?: bool
         description: error?.message ?? 'Kon PDF niet genereren.',
         variant: 'destructive',
       })
+    } finally {
+      setIsExportingId(null)
     }
-  }, [selectedFactuur?.id, toast])
+  }, [isExportingId, selectedFactuur?.id, toast])
 
   const openDetail = useCallback((factuur: Factuur) => {
     setSelectedFactuur(factuur)
     setDetailOpen(true)
   }, [])
+
+  const openEditModal = useCallback((factuur: Factuur) => {
+    setSelectedFactuur(factuur)
+    setEditForm({
+      bedrag: String(factuur.bedrag),
+      status: factuur.status,
+      datum: factuur.datum,
+      vervalDatum: factuur.vervalDatum,
+      notities: factuur.notities ?? '',
+    })
+    setEditModalOpen(true)
+  }, [])
+
+  const handleSaveEdit = useCallback(async () => {
+    if (!selectedFactuur || !editForm) return
+
+    const parsedBedrag = Number(editForm.bedrag)
+    if (!Number.isFinite(parsedBedrag) || parsedBedrag < 0) {
+      toast({
+        title: 'Ongeldig bedrag',
+        description: 'Voer een geldig bedrag van 0 of hoger in.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setIsSavingEdit(true)
+    try {
+      const response = await fetch(`/api/facturen/${selectedFactuur.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bedrag: parsedBedrag,
+          status: editForm.status,
+          datum: editForm.datum,
+          vervalDatum: editForm.vervalDatum,
+          notities: editForm.notities,
+        }),
+      })
+
+      if (!response.ok) {
+        const body = await response.json().catch(() => null)
+        throw new Error(body?.error ?? 'Factuur kon niet worden bijgewerkt.')
+      }
+
+      const updated = await response.json()
+      setFacturen(prev => prev.map(f => f.id === updated.id ? updated : f))
+      setSelectedFactuur(updated)
+      setEditModalOpen(false)
+      setEditForm(null)
+
+      toast({
+        title: 'Factuur bijgewerkt',
+        description: `${updated.nummer} is bijgewerkt.`,
+      })
+    } catch (error: any) {
+      toast({
+        title: 'Bijwerken mislukt',
+        description: error?.message ?? 'Er is een fout opgetreden.',
+        variant: 'destructive',
+      })
+    } finally {
+      setIsSavingEdit(false)
+    }
+  }, [editForm, selectedFactuur])
 
   const handleCreateFactuur = useCallback(async (newFactuur: any) => {
     try {
@@ -1028,20 +1109,33 @@ export default function FacturenPage({ autoOpenCreate }: { autoOpenCreate?: bool
                       variant="ghost"
                       size="sm"
                       onClick={() => openDetail(factuur)}
+                      aria-label={`Bekijk factuur ${factuur.nummer}`}
+                      title={`Bekijk factuur ${factuur.nummer}`}
                     >
                       <Eye className="w-4 h-4" />
+                      <span className="sr-only">Bekijk factuur {factuur.nummer}</span>
                     </Button>
                     <Button
                       variant="ghost"
                       size="sm"
                       onClick={() => handleExportPDF(factuur)}
+                      disabled={isExportingId === factuur.id}
+                      aria-label={`Download factuur ${factuur.nummer} als PDF`}
+                      title={`Download factuur ${factuur.nummer} als PDF`}
                     >
-                      <Printer className="w-4 h-4" />
+                      {isExportingId === factuur.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+                      <span className="sr-only">Download factuur {factuur.nummer} als PDF</span>
                     </Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="sm">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Meer acties voor factuur ${factuur.nummer}`}
+                          title={`Meer acties voor factuur ${factuur.nummer}`}
+                        >
                           <MoreHorizontal className="w-4 h-4" />
+                          <span className="sr-only">Meer acties voor factuur {factuur.nummer}</span>
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-48">
@@ -1052,10 +1146,7 @@ export default function FacturenPage({ autoOpenCreate }: { autoOpenCreate?: bool
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuItem
-                          onClick={() => {
-                            setSelectedFactuur(factuur)
-                            setEditModalOpen(true)
-                          }}
+                          onClick={() => openEditModal(factuur)}
                         >
                           <Edit className="w-4 h-4 mr-2" />
                           Bewerken
@@ -1079,9 +1170,9 @@ export default function FacturenPage({ autoOpenCreate }: { autoOpenCreate?: bool
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem onClick={() => handleExportPDF(factuur)}>
-                          <Download className="w-4 h-4 mr-2" />
-                          Download PDF
+                        <DropdownMenuItem onClick={() => handleExportPDF(factuur)} disabled={isExportingId === factuur.id}>
+                          {isExportingId === factuur.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Download className="w-4 h-4 mr-2" />}
+                          {isExportingId === factuur.id ? 'PDF wordt voorbereid...' : 'Download PDF'}
                         </DropdownMenuItem>
                         {factuur.status === 'Concept' && (
                           <>
@@ -1307,12 +1398,16 @@ export default function FacturenPage({ autoOpenCreate }: { autoOpenCreate?: bool
                   <Input
                     id="edit-bedrag"
                     type="number"
-                    defaultValue={selectedFactuur.bedrag}
-                  />
+                  value={editForm?.bedrag ?? ''}
+                  onChange={(e) => setEditForm(prev => prev ? { ...prev, bedrag: e.target.value } : prev)}
+                />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="edit-status">Status</Label>
-                  <Select defaultValue={selectedFactuur.status}>
+                  <Select
+                    value={editForm?.status}
+                    onValueChange={(value) => setEditForm(prev => prev ? { ...prev, status: value as FactuurStatus } : prev)}
+                  >
                     <SelectTrigger id="edit-status">
                       <SelectValue />
                     </SelectTrigger>
@@ -1335,7 +1430,8 @@ export default function FacturenPage({ autoOpenCreate }: { autoOpenCreate?: bool
                   <Input
                     id="edit-datum"
                     type="date"
-                    defaultValue={selectedFactuur.datum}
+                    value={editForm?.datum ?? ''}
+                    onChange={(e) => setEditForm(prev => prev ? { ...prev, datum: e.target.value } : prev)}
                   />
                 </div>
                 <div className="space-y-2">
@@ -1343,7 +1439,8 @@ export default function FacturenPage({ autoOpenCreate }: { autoOpenCreate?: bool
                   <Input
                     id="edit-verval"
                     type="date"
-                    defaultValue={selectedFactuur.vervalDatum}
+                    value={editForm?.vervalDatum ?? ''}
+                    onChange={(e) => setEditForm(prev => prev ? { ...prev, vervalDatum: e.target.value } : prev)}
                   />
                 </div>
               </div>
@@ -1352,24 +1449,23 @@ export default function FacturenPage({ autoOpenCreate }: { autoOpenCreate?: bool
                 <Label htmlFor="edit-notities">Notities</Label>
                 <Textarea
                   id="edit-notities"
-                  defaultValue={selectedFactuur.notities}
+                  value={editForm?.notities ?? ''}
+                  onChange={(e) => setEditForm(prev => prev ? { ...prev, notities: e.target.value } : prev)}
                   rows={3}
                 />
               </div>
             </div>
 
             <DialogFooter>
-              <Button variant="outline" onClick={() => setEditModalOpen(false)}>Annuleren</Button>
+              <Button variant="outline" onClick={() => {
+                setEditModalOpen(false)
+                setEditForm(null)
+              }} disabled={isSavingEdit}>Annuleren</Button>
               <Button
-                onClick={() => {
-                  toast({
-                    title: 'Factuur bijgewerkt',
-                    description: `${selectedFactuur.nummer} is bijgewerkt.`,
-                  })
-                  setEditModalOpen(false)
-                  void fetchFacturen()
-                }}
+                onClick={handleSaveEdit}
+                disabled={isSavingEdit || !editForm}
               >
+                {isSavingEdit ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                 Opslaan
               </Button>
             </DialogFooter>
